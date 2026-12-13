@@ -1,10 +1,11 @@
-# EMS Server (IIITB Club Event Management) - Backend
+# EMS Server (IIITB Club Event Management)
 
 Made by Team TBD.
 
 ## 1. Description
 
-EMS (Event Management System) Server is the backend of an event management system for the clubs of IIIT Bangalore. It is built with **FastAPI** and stores its data in plain JSON files (no database).
+EMS (Event Management System) Server is the backend of an event management system for the clubs of IIIT Bangalore. It is built with **FastAPI** and stores its data in JSON files.
+
 
 For every club it keeps:
 
@@ -12,7 +13,7 @@ For every club it keeps:
 - its **members** (each member has a name and is marked as a core member or not)
 - its **events** (title, description, venue, date, guests, participants, volunteers)
 
-The server lets club core members add, edit and delete their club's events, lets students and visitors browse events and clubs, lets a club manage its members and event volunteers, and gives analytics about how many events core members, members and students took part in.
+The EMS lets club core members add, edit and delete their club's events, lets students and visitors browse events and clubs, lets a club member manage its members and event volunteers, and gives analytics about how many events core members, members and students took part in.
 
 Data is stored in two files that sit next to `main.py`:
 
@@ -27,23 +28,16 @@ Two helper endpoints are also available: `GET /` shows a welcome message with a 
 
 ## 2. Running the program (from Git)
 
-You need **Git** and **Python 3.10 or newer** installed.
-
-The backend lives in the `server` folder of the `SpandanJ-Branch` branch:
-<https://github.com/spandanCoder2/python-project-2026-sem1-iiitb/blob/SpandanJ-Branch/server/main.py>
+You need **Python 3.10 or newer** installed.
 
 ### Windows (Command Prompt or PowerShell)
 
 ```bash
-git clone https://github.com/spandanCoder2/python-project-2026-sem1-iiitb.git
 cd python-project-2026-sem1-iiitb
-git checkout SpandanJ-Branch
 cd server
-
 python -m venv venv
 venv\Scripts\activate
-
-pip install fastapi uvicorn
+pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 

@@ -3,7 +3,6 @@ import json
 from pydantic import BaseModel,Field
 from datetime import datetime
 import os
-from typing import Annotated
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -67,12 +66,6 @@ def comes_after(date1 : str , date2 : str):
 
 def date_valid(date: str):
 
-#1/1/1 -> 
-
-    #isinstance is a built in function that in this case just checks if our variable date is a string or not (if not, it returns false)
-    if not isinstance(date, str): #Must be a string
-        return False
-
     parts = date.strip().split("-") #Must be ..-..-.., cannot be ..-.. or ..- or anything like that
     if len(parts) != 3:
         return False
@@ -134,9 +127,6 @@ def find_position_of_event(event: str, club: str):
                     return i
     return -1
 
-#Old Function    
-#def sortByDate(lst):
- #   return sorted(lst, key=lambda x: datetime.strptime(x['date'], '%d-%m-%Y'), reverse=False)
 
 #New Function
 def get_date_key(event):
