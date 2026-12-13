@@ -126,18 +126,100 @@ Every endpoint, with the parameters it takes and what it does.
 
 ## 5. Status Codes
 
-| Code | Where it appears | What it does in this file | What it prevents |
-|---|---|---|---|
-| **200** | `GET /`, `GET /health`, `GET /events`, `GET /club`, `GET /{club}/{event}/volunteers`, the 3 `/analytics/*` endpoints, `PATCH /events`, `PATCH /club`, `PATCH /{club}/club_member` | The read or change worked. The PATCH endpoints reply with `null`. | It returns no body, only confirms success. |
-| **201** | `POST /events`, `POST /club`, `POST /{club}/{event}/volunteer`, `POST /{club}/club_member` | A new event, club, volunteer or member was added, and the reply body is `null`. `POST /club` also writes the club's password into `pass.json`. | It returns no body, and tells the caller something new was created. |
-| **204** | `DELETE /events`, `DELETE /club`, `DELETE /{club}/club_member` | The delete worked and there is no reply body. `DELETE /club` also removes the club's entry from `pass.json`. | It returns no body. It only confirms success. |
-| **400** | `GET /events`, `PATCH /events`, `POST /club`, `PATCH /club` | `GET /events` rejects a `date_after` that is not a real `DD-MM-YYYY` date. `PATCH /events` rejects an invalid date. `POST /club` and `PATCH /club` reject a password that isn't strong. | Dates like `31-02-2026` or `5-11-2026` being used or saved, and weak club passwords (under 8 characters, or missing an uppercase letter, lowercase letter, digit or symbol). |
-| **403** | `POST`, `DELETE` and `PATCH /events`, `DELETE /club`, `PATCH /club`, `POST /{club}/{event}/volunteer`, and the member `POST`, `PATCH` and `DELETE` | The password is wrong or missing. On the event endpoints it also fires for a role that isn't allowed: `POST` and `DELETE` need `club core`, and `PATCH` accepts `club core` or `club member`. | Strangers or students changing a club's data. On the event endpoints, `DELETE /club`, `PATCH /club` and `PATCH /{club}/club_member`, an unknown club also gives 403, not 404, because the password is checked first. |
-| **404** | `GET /club`, `POST /events`, `DELETE` and `PATCH /events`, `PATCH /club`, both volunteer endpoints, and the member `POST`, `PATCH` and `DELETE` | The club, event or member can't be found. `GET /club` returns 404 when its filters match nothing. `DELETE /events` also returns 404 when no `title` is sent. `POST /events` returns 404 when the title is missing or the date is invalid. | Acting on something that doesn't exist, like deleting a missing event or adding a volunteer to an unknown event. |
-| **409** | `POST /events`, `POST /club`, `POST /{club}/{event}/volunteer`, `POST /{club}/club_member` | `POST /events` refuses an event whose title already exists in that club, ignoring letter case. `POST /club` refuses a club name that already exists. The volunteer endpoint refuses a name already on the event's list, but only when that name is in lowercase. `POST /{club}/club_member` has a "member already exists" check that never triggers. | Duplicate events in one club, two clubs with the same name (which would also clash in `pass.json`), and repeated volunteers (only for lowercase names). |
-| **422** | Added automatically by FastAPI, not written in the code | A required query parameter is missing (for example `role`, `club`, `event` or `club_member`, and `password` where it is required), a body value has the wrong type (for example `isCore: "maybe"`), or the body of `PATCH /{club}/club_member` is not a list. | Malformed requests reaching the endpoint functions. Because `role` is a required parameter, a missing role gives 422, not 401. |
-| **500** | Not raised on purpose | An unhandled crash. It happens on `POST /{club}/club_member` or `PATCH /{club}/club_member` when a member has no `name`, and on `POST /{club}/{event}/volunteer` for an event that has no `volunteers` list (for example an event added without one). |
+Every row is one tested request against the unmodified `main.py`, `data.json` and `pass.json`: the endpoint, the test input, the status code the server actually returned, and why the code behaves that way.
 
+| Endpoint | HTTP Method & Path | Test Case / Input | Actual Status Code | Observed Code Behavior |
+|---|---|---|---|---|
+| Home Page | `GET /` | Successful home page request | **200** | Returns welcome message JSON dict. |
+| Health Check | `GET /health` | Successful health check request | **200** | Returns {'status': 'ONLINE!'}. |
+| GET Events | `GET /events` | Successful get request (no filters) | **200** | Uses default date_after='01-01-0001'; returns all events sorted by date. |
+| GET Events | `GET /events` | Successful get request (valid club_name, event_name, date_after) | **200** | Filters events by club, title substring, and date_after; returns sorted list. |
+| GET Events | `GET /events` | Date is invalid (wrong format e.g. '2026-11-05' or invalid calendar date e.g. '31-02-2026') | **400** | date_valid() returns False -> raises HTTPException(400, "Invalid Date (must be of the format 'DD-MM-YYYY')"). |
+| GET Events | `GET /events` | Club or event does not exist | **200** | No 404 check in code; returns empty list []. |
+| POST Event | `POST /events` | Posted successfully (role='club core', valid club & password, title & valid date) | **201** | Appends event to data.json and returns 201 Created. |
+| POST Event | `POST /events` | Event already exists (case-insensitive, any position in club events) | **409** | searchInList() checks all items case-insensitively -> raises HTTPException(409, 'Event already exist'). |
+| POST Event | `POST /events` | Title is omitted (None) in JSON body | **404** | event_details.get('title') is None -> raises HTTPException(404, 'No event title provided, or date is invalid'). |
+| POST Event | `POST /events` | Title is empty string '' with valid date | **201** | Empty string != None, so accepted and saved with 201. |
+| POST Event | `POST /events` | Date is invalid string (e.g. '31-02-2026' or '2026-12-15') | **404** | date_valid() returns False -> falls into else branch raising HTTPException(404, 'No event title provided, or date is invalid'). |
+| POST Event | `POST /events` | Date is omitted (None) in JSON body (with non-None title) | **404** | date_valid(None) returns False (it first checks that the value is a string) -> falls into else branch raising HTTPException(404, 'No event title provided, or date is invalid'). |
+| POST Event | `POST /events` | Password is wrong | **403** | check_password() returns False -> HTTPException(403, 'Access Denied.'). |
+| POST Event | `POST /events` | Role is not 'club core' (e.g. 'club member' or 'student') | **403** | Exact role check fails -> HTTPException(403, 'Access Denied.'). |
+| POST Event | `POST /events` | Club not in pass.json / unknown club | **403** | check_password() fails first -> 403. (404 'Club not found' is only reachable if club is in pass.json with matching password but missing from data.json.) |
+| POST Event | `POST /events` | Missing required query params (role or club) | **422** | FastAPI validation fails for missing required query parameter(s). |
+| DELETE Event | `DELETE /events` | Successful (valid club, role='club core', title, password) | **204** | Removes event from data.json and returns 204 No Content. |
+| DELETE Event | `DELETE /events` | Event not found (valid club, role, password) | **404** | find_position_of_event() returns -1 -> HTTPException(404, 'Club or Event not found.'). |
+| DELETE Event | `DELETE /events` | Title omitted (defaults to None) | **404** | find_position_of_event() handles None safely and returns -1 -> HTTPException(404). |
+| DELETE Event | `DELETE /events` | Password invalid or club not in pass.json | **403** | check_password() returns False -> HTTPException(403, 'Access Denied.'). |
+| DELETE Event | `DELETE /events` | Role is not 'club core' | **403** | Exact role check fails -> HTTPException(403, 'Access Denied.'). |
+| DELETE Event | `DELETE /events` | Missing required query params (club or role) | **422** | FastAPI validation fails for missing required query parameter(s). |
+| PATCH Event | `PATCH /events` | Successful (role='club core' or 'club member', partial/full update, valid or omitted date) | **200** | Updates provided fields on the matching event, writes data.json, returns 200. |
+| PATCH Event | `PATCH /events` | Date in body is invalid (e.g. '31-02-2026') | **400** | date_valid() returns False -> raises HTTPException(400, 'Invalid date'). |
+| PATCH Event | `PATCH /events` | Event not found (valid club, password, role) | **404** | find_position_of_event() returns -1 -> HTTPException(404, 'Club or Event not found.'). |
+| PATCH Event | `PATCH /events` | Club not found (not in pass.json) | **403** | check_password() runs first and fails -> HTTPException(403, 'Access Denied.'). |
+| PATCH Event | `PATCH /events` | Password invalid | **403** | check_password() returns False -> HTTPException(403, 'Access Denied.'). |
+| PATCH Event | `PATCH /events` | Role invalid (neither 'club core' nor 'club member') | **403** | Role check fails -> HTTPException(403, 'Access Denied.'). |
+| PATCH Event | `PATCH /events` | Missing required query params (event, club, or role) | **422** | FastAPI validation fails for missing required query parameter(s). |
+| Core Analytics | `GET /analytics/core` | Successful (valid club_name / core_name or no filters) | **200** | Returns dict of core member event counts. |
+| Core Analytics | `GET /analytics/core` | Club does not exist | **200** | No 404 check in code; returns empty dict {}. |
+| Member Analytics | `GET /analytics/member` | Successful (valid club_name / member or no filters) | **200** | Returns dict of non-core member volunteer counts. |
+| Member Analytics | `GET /analytics/member` | Club does not exist | **200** | No 404 check in code; returns empty dict {}. |
+| Student Analytics | `GET /analytics/students` | Successful (valid club_name / student or no filters) | **200** | Returns dict of student participation counts. |
+| Student Analytics | `GET /analytics/students` | Club does not exist | **200** | No 404 check in code; returns empty dict {}. |
+| GET Club | `GET /club` | Successful (no filters or valid club_name / event_name / member_name) | **200** | Returns matching club objects (all three filters now work properly). |
+| GET Club | `GET /club` | Club / Event / Member does not exist | **404** | results == [] -> raises HTTPException(404, 'Club/Event/Member not found'). |
+| POST Club | `POST /club` | Successful (new club_name & strong password) | **201** | Appends club to data.json and pass.json, returns 201 Created. |
+| POST Club | `POST /club` | Club already exists (case-insensitive) | **409** | find_position() != -1 -> raises HTTPException(409, 'Club already exists'). |
+| POST Club | `POST /club` | Password is too weak (fails >=8 chars, upper, lower, digit, special) | **400** | password_strength() returns False -> raises HTTPException(400, 'Password is not strong enough.'). |
+| POST Club | `POST /club` | Missing required club_name or password | **422** | FastAPI validation fails for missing required query parameter(s). |
+| DELETE Club | `DELETE /club` | Successful (existing club_name & valid password) | **204** | Removes club from both data.json and pass.json, returns 204 No Content. |
+| DELETE Club | `DELETE /club` | Password invalid OR club not in pass.json (e.g. 'unknown' or '8bit') | **403** | check_password() runs first and fails -> 403. (404 'Club not found' only reachable if club is in pass.json but absent from data.json.) |
+| DELETE Club | `DELETE /club` | Missing required club_name or password | **422** | FastAPI validation fails for missing required query parameter(s). |
+| PATCH Club | `PATCH /club` | Successful (existing club, valid initial_password, strong new_password) | **200** | Updates club name & password in data.json and pass.json, returns 200. |
+| PATCH Club | `PATCH /club` | Club not found in data.json | **404** | find_position() == -1 -> raises HTTPException(404, 'club not found! '). |
+| PATCH Club | `PATCH /club` | Initial password wrong (or club missing from pass.json) | **403** | check_password() / find_pass_position() fails -> raises HTTPException(403, 'Access Denied'). |
+| PATCH Club | `PATCH /club` | New password is too weak | **400** | password_strength() returns False -> raises HTTPException(400, 'Password is not strong enough.'). |
+| PATCH Club | `PATCH /club` | Missing required query parameters | **422** | FastAPI validation fails for missing required query parameter(s). |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Successful (valid club, 'event' query param, new volunteer, valid password) | **201** | Appends volunteer to event and saves data.json, returns 201. (Note: path uses {event_name} but function expects query param 'event'.) |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Volunteer already exists (stored in Title Case, e.g. 'Ananya Rao') | **201** | Compares volunteer.strip().lower() against Title Case list -> not found -> duplicate appended with 201. |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Volunteer already exists (stored in all-lowercase) | **409** | volunteer.strip().lower() matches lowercase entry -> raises HTTPException(409, 'Volunteer already exists.'). |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Password invalid (valid club & event) | **403** | check_password() returns False -> raises HTTPException(403, 'Access Denied.'). |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Club not found | **404** | find_position() == -1 -> raises HTTPException(404, 'Club not found'). (Note: pre-check indexes data[-1]['events'][-1] first.) |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Event not found (valid club) | **404** | find_position_of_event() == -1 -> raises HTTPException(404, 'Event not found'). |
+| POST Volunteer | `POST /{club_name}/{event_name}/volunteer` | Missing required query param ('event', 'volunteer', or 'password') | **422** | FastAPI validation fails (e.g. 'event' is required as query param because path param is named 'event_name'). |
+| GET Volunteers | `GET /{club_name}/{event_name}/volunteers` | Successful (valid club_name & event_name) | **200** | Returns list of volunteers for the event. |
+| GET Volunteers | `GET /{club_name}/{event_name}/volunteers` | Club not found | **404** | find_position() == -1 -> raises HTTPException(404, 'Volunteers not found.'). |
+| GET Volunteers | `GET /{club_name}/{event_name}/volunteers` | Event not found (valid club) | **404** | find_position_of_event() == -1 -> raises HTTPException(404, 'Event not found.'). |
+| POST Club Member | `POST /{club_name}/club_member` | Successful (valid club, valid password, new Member body) | **201** | Appends member dict to club's members list, saves data.json, returns 201. |
+| POST Club Member | `POST /{club_name}/club_member` | Member already exists (e.g. 'aarav mehta') | **201** | Checks `d['name'] not in members` (str vs list of dicts is always True), so 409 is unreachable and duplicate is appended. |
+| POST Club Member | `POST /{club_name}/club_member` | Member body missing 'name' (None) | **500** | exclude_none=True drops 'name', so d['name'] raises KeyError: 'name'. |
+| POST Club Member | `POST /{club_name}/club_member` | Password incorrect | **403** | check_password() returns False -> raises HTTPException(403, 'Password is incorrect'). |
+| POST Club Member | `POST /{club_name}/club_member` | Club not found | **404** | find_position() == -1 -> raises HTTPException(404, 'Club not found'). |
+| POST Club Member | `POST /{club_name}/club_member` | Missing password or invalid Member body type | **422** | FastAPI / Pydantic validation fails. |
+| PATCH Club Member | `PATCH /{club_name}/club_member` | Successful (valid club, valid password, list[Member] with existing member) | **200** | Updates each matching member dict in data.json and returns 200. |
+| PATCH Club Member | `PATCH /{club_name}/club_member` | Member not found in club | **404** | find_member_position() == -1 -> raises HTTPException(404, 'Club Member not found'). |
+| PATCH Club Member | `PATCH /{club_name}/club_member` | Member body item missing 'name' (None) | **500** | exclude_none=True drops 'name', so d['name'] raises KeyError: 'name'. |
+| PATCH Club Member | `PATCH /{club_name}/club_member` | Password invalid or club not in pass.json | **403** | check_password() returns False -> raises HTTPException(403, 'Access Denied'). |
+| PATCH Club Member | `PATCH /{club_name}/club_member` | Invalid body (single object instead of list[Member]) or missing password | **422** | Pydantic / FastAPI validation fails. |
+| DELETE Club Member | `DELETE /{club_name}/club_member` | Successful (valid club, existing club_member, valid password) | **204** | Removes member from club's members list, saves data.json, returns 204 No Content. |
+| DELETE Club Member | `DELETE /{club_name}/club_member` | Club not found | **404** | find_member_position() raises HTTPException(404, 'Club not found.'). |
+| DELETE Club Member | `DELETE /{club_name}/club_member` | Member not found (valid club) | **404** | find_member_position() returns -1 -> raises HTTPException(404, 'Club member not found'). |
+| DELETE Club Member | `DELETE /{club_name}/club_member` | Password invalid (valid club & existing member) | **403** | check_password() returns False -> raises HTTPException(403, 'Access Denied'). |
+| DELETE Club Member | `DELETE /{club_name}/club_member` | Missing required query params (club_member or password) | **422** | FastAPI validation fails for missing required query parameter(s). |
+
+### Summary
+
+| Status Code | Meaning | Test Case Count | % of Total |
+|---|---|---|---|
+| 200 | OK | 16 | 21.3% |
+| 201 | Created | 7 | 9.3% |
+| 204 | No Content | 3 | 4.0% |
+| 400 | Bad Request | 4 | 5.3% |
+| 403 | Forbidden | 14 | 18.7% |
+| 404 | Not Found | 16 | 21.3% |
+| 409 | Conflict | 3 | 4.0% |
+| 422 | Unprocessable Entity | 10 | 13.3% |
+| 500 | Internal Server Error (Edge-Case Bug) | 2 | 2.7% |
+| **Total** | **All Tested Scenarios (18 Endpoints)** | **75** | **100.0%** |
 
 ---
 
